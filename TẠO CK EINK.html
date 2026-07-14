@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QR Chuyển Khoản → Màn Hình E-ink</title>
+<style>
+  :root {
+    --primary: #2563eb;
+    --primary-dark: #1d4ed8;
+    --bg: #f4f6fb;
+    --card: #ffffff;
+    --border: #e2e6ee;
+    --text: #1f2430;
+    --text-soft: #6b7280;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 1.5rem 1rem 3rem;
+  }
+  .wrap { max-width: 480px; margin: 0 auto; }
+  h1 {
+    font-size: 1.25rem;
+    text-align: center;
+    margin-bottom: 1.25rem;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 1.25rem;
+    margin-bottom: 1rem;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+  }
+  .card h2 {
+    font-size: 0.95rem;
+    margin: 0 0 0.9rem;
+    color: var(--text-soft);
+    font-weight: 600;
+  }
+  label {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--text-soft);
+    margin-bottom: 5px;
+  }
+  input[type=text], input[type=number], select {
+    width: 100%;
+    padding: 10px 12px;
+    font-size: 15px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    margin-bottom: 12px;
+    background: #fafbfc;
+  }
+  input:focus, select:focus { outline: 2px solid var(--primary); background: white; }
+  .row { display: flex; gap: 10px; }
+  .row > div { flex: 1; }
+  button {
+    width: 100%;
+    padding: 12px;
+    font-size: 15px;
+    font-weight: 600;
+    border-radius: 9px;
+    border: none;
+    cursor: pointer;
+    background: var(--primary);
+    color: white;
+  }
+  button:hover { background: var(--primary-dark); }
+  button.secondary {
+    background: #eef1f8;
+    color: var(--text);
+    margin-bottom: 10px;
+  }
+  button.secondary:hover { background: #e3e7f2; }
+  #status-line {
+    font-size: 0.8rem;
+    color: var(--text-soft);
+    text-align: center;
+    margin-top: 6px;
+  }
+  #status-line.connected { color: #16a34a; font-weight: 600; }
+  canvas#canvas {
+    display: block;
+    margin: 0 auto;
+    border: 1px solid var(--border);
+    background: white;
+    image-rendering: pixelated;
+    max-width: 100%;
+  }
+  #canvasWrap { text-align: center; padding: 10px 0; }
+  #log {
+    width: 100%;
+    height: 130px;
+    font-family: ui-monospace, monospace;
+    font-size: 11px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    padding: 8px;
+    resize: vertical;
+    background: #0f172a;
+    color: #a3e635;
+  }
+  .hint { font-size: 0.72rem; color: var(--text-soft); margin: -6px 0 12px; }
+  .bank-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .bank-logo { width: 40px; height: 40px; object-fit: contain; border: 1px solid var(--border); border-radius: 8px; background: white; flex-shrink: 0; }
+  .bank-row select { margin-bottom: 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>QR chuyển khoản → đẩy thẳng lên màn hình E-ink</h1>
+
+  <div class="card">
+    <h2>1. Kết nối màn hình</h2>
+    <button id="connectbutton" onclick="preConnect()">Quét & Kết nối Bluetooth</button>
+    <div id="status-line">Device: not connected</div>
+    <div style="margin-top:12px;">
+      <label>Kích thước màn hình</label>
+      <select id="screen-size" onchange="updateCanvasSize()">
+        <option value="nrf52_2.13_250x128">2.13" (250 x 128)</option>
+        <option value="nrf52_2.9_296x128">2.9" (296 x 128)</option>
+        <option value="nrf52_4.2_400x300">4.2" BWR UC8176 (400 x 300)</option>
+        <option value="nrf52_4.2_400x300_bw1619">4.2" BW SSD1619 (400 x 300)</option>
+      </select>
+    </div>
+    <p class="hint">Chọn đúng loại màn hình bạn đang dùng — sai kích thước sẽ khiến ảnh gửi lên bị lệch/vỡ.</p>
+  </div>
+
+  <div class="card">
+    <h2>2. Thông tin tài khoản nhận tiền</h2>
+    <label>Ngân hàng</label>
+    <div class="bank-row">
+      <img id="bankLogo" src="banklogo/BIDV.png" alt="" class="bank-logo">
+      <select id="bankSelect" onchange="updateBankLogo()"></select>
+    </div>
+    <label>Số tài khoản</label>
+    <input type="text" id="bankAccount" value="5800148616">
+  </div>
+
+  <div class="card">
+    <h2>3. Tạo QR giao dịch &amp; gửi lên màn hình</h2>
+    <label>Số tiền (VNĐ)</label>
+    <input type="number" id="amount" placeholder="Ví dụ: 50000" min="0">
+    <label>Nội dung chuyển khoản</label>
+    <input type="text" id="desc" placeholder="Ví dụ: Thanh toan don hang 001">
+    <p class="hint">Nhấn Enter ở một trong hai ô trên, hoặc bấm nút bên dưới. Không dùng dấu tiếng Việt.</p>
+    <button onclick="buildAndSend()">Tạo QR &amp; Gửi lên màn hình</button>
+  </div>
+
+  <div id="canvasWrap">
+    <canvas id="canvas" width="250" height="128"></canvas>
+  </div>
+
+  <div class="card">
+    <h2>Nhật ký hoạt động</h2>
+    <textarea id="log" readonly></textarea>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+/* =========================================================
+   PHẦN 0 — DANH SÁCH NGÂN HÀNG (mã BIN chuẩn NAPAS/VietQR)
+   Khớp với logo trong file "NGÂN HÀNG" bạn đã gửi.
+   ========================================================= */
+const BANKS = [
+    { code: 'ICB', name: 'VietinBank', full: 'Ngân hàng TMCP Công thương Việt Nam', bin: '970415', logo: 'ICB.png' },
+    { code: 'VCB', name: 'Vietcombank', full: 'Ngân hàng TMCP Ngoại Thương Việt Nam', bin: '970436', logo: 'VCB.png' },
+    { code: 'BIDV', name: 'BIDV', full: 'Ngân hàng TMCP Đầu tư và Phát triển Việt Nam', bin: '970418', logo: 'BIDV.png' },
+    { code: 'MB', name: 'MBBank', full: 'Ngân hàng TMCP Quân đội', bin: '970422', logo: 'MB.png' },
+    { code: 'ACB', name: 'ACB', full: 'Ngân hàng TMCP Á Châu', bin: '970416', logo: 'ACB.png' },
+    { code: 'VPB', name: 'VPBank', full: 'Ngân hàng TMCP Việt Nam Thịnh Vượng', bin: '970432', logo: 'VPB.png' },
+    { code: 'TPB', name: 'TPBank', full: 'Ngân hàng TMCP Tiên Phong', bin: '970423', logo: 'TPB.png' },
+    { code: 'MSB', name: 'MSB', full: 'Ngân hàng TMCP Hàng Hải', bin: '970426', logo: 'MSB.png' },
+    { code: 'NAB', name: 'NamABank', full: 'Ngân hàng TMCP Nam Á', bin: '970428', logo: 'NAB.png' },
+    { code: 'LPB', name: 'LPBank', full: 'Ngân hàng TMCP Lộc Phát Việt Nam', bin: '970449', logo: 'LPB.png' },
+    { code: 'VCCB', name: 'BVBank', full: 'Ngân hàng TMCP Bản Việt', bin: '970454', logo: 'VCCB.png' },
+    { code: 'STB', name: 'Sacombank', full: 'Ngân hàng TMCP Sài Gòn Thương Tín', bin: '970403', logo: 'STB.png' },
+    { code: 'VIB', name: 'VIB', full: 'Ngân hàng TMCP Quốc tế Việt Nam', bin: '970441', logo: 'VIB.png' },
+    { code: 'HDB', name: 'HDBank', full: 'Ngân hàng TMCP Phát triển TP.HCM', bin: '970437', logo: 'HDB.png' },
+    { code: 'SEAB', name: 'SeABank', full: 'Ngân hàng TMCP Đông Nam Á', bin: '970440', logo: 'SEAB.png' },
+    { code: 'GPB', name: 'GPBank', full: 'Ngân hàng TM TNHH MTV Dầu Khí Toàn Cầu', bin: '970408', logo: 'GPB.png' },
+    { code: 'PVCB', name: 'PVcomBank', full: 'Ngân hàng TMCP Đại Chúng Việt Nam', bin: '970412', logo: 'PVCB.png' },
+    { code: 'NCB', name: 'NCB', full: 'Ngân hàng TMCP Quốc Dân', bin: '970419', logo: 'NCB.png' },
+    { code: 'SHBVN', name: 'ShinhanBank', full: 'Ngân hàng TNHH MTV Shinhan Việt Nam', bin: '970424', logo: 'SHBVN.png' },
+    { code: 'SCB', name: 'SCB', full: 'Ngân hàng TMCP Sài Gòn', bin: '970429', logo: 'SCB.png' },
+    { code: 'PGB', name: 'PGBank', full: 'Ngân hàng TMCP Xăng dầu Petrolimex', bin: '970430', logo: 'PGB.png' },
+    { code: 'VBA', name: 'Agribank', full: 'Ngân hàng Nông nghiệp và PTNT Việt Nam', bin: '970405', logo: 'VBA.png' },
+    { code: 'TCB', name: 'Techcombank', full: 'Ngân hàng TMCP Kỹ thương Việt Nam', bin: '970407', logo: 'TCB.png' },
+    { code: 'SGICB', name: 'SaigonBank', full: 'Ngân hàng TMCP Sài Gòn Công Thương', bin: '970400', logo: 'SGICB.png' },
+    { code: 'DOB', name: 'Vikki (Đông Á)', full: 'Ngân hàng số Vikki (nguyên Đông Á Bank)', bin: '970406', logo: 'DOB.png' },
+    { code: 'BAB', name: 'BacABank', full: 'Ngân hàng TMCP Bắc Á', bin: '970409', logo: 'BAB.png' },
+    { code: 'SCVN', name: 'StandardChartered', full: 'Ngân hàng TNHH MTV Standard Chartered VN', bin: '970410', logo: 'SCVN.png' },
+    { code: 'Oceanbank', name: 'MBV (Oceanbank)', full: 'Ngân hàng TM TNHH MTV Việt Nam Hiện Đại', bin: '970414', logo: 'Oceanbank.png' },
+    { code: 'VRB', name: 'VRB', full: 'Ngân hàng Liên doanh Việt - Nga', bin: '970421', logo: 'VRB.png' },
+    { code: 'ABB', name: 'ABBANK', full: 'Ngân hàng TMCP An Bình', bin: '970425', logo: 'ABB.png' },
+    { code: 'VAB', name: 'VietABank', full: 'Ngân hàng TMCP Việt Á', bin: '970427', logo: 'VAB.png' },
+    { code: 'EIB', name: 'Eximbank', full: 'Ngân hàng TMCP Xuất Nhập khẩu Việt Nam', bin: '970431', logo: 'EIB.png' },
+    { code: 'VIETBANK', name: 'VietBank', full: 'Ngân hàng TMCP Việt Nam Thương Tín', bin: '970433', logo: 'VIETBANK.png' },
+    { code: 'IVB', name: 'IndovinaBank', full: 'Ngân hàng TNHH Indovina', bin: '970434', logo: 'IVB.png' },
+    { code: 'BVB', name: 'BaoVietBank', full: 'Ngân hàng TMCP Bảo Việt', bin: '970438', logo: 'BVB.png' },
+    { code: 'PBVN', name: 'PublicBank', full: 'Ngân hàng TNHH MTV Public Việt Nam', bin: '970439', logo: 'PBVN.png' },
+    { code: 'SHB', name: 'SHB', full: 'Ngân hàng TMCP Sài Gòn - Hà Nội', bin: '970443', logo: 'SHB.png' },
+    { code: 'CBB', name: 'CBBank', full: 'Ngân hàng TM TNHH MTV Xây dựng Việt Nam', bin: '970444', logo: 'CBB.png' },
+    { code: 'OCB', name: 'OCB', full: 'Ngân hàng TMCP Phương Đông', bin: '970448', logo: 'OCB.png' },
+    { code: 'KLB', name: 'KienLongBank', full: 'Ngân hàng TMCP Kiên Long', bin: '970452', logo: 'KLB.png' },
+    { code: 'CIMB', name: 'CIMB', full: 'Ngân hàng TNHH MTV CIMB Việt Nam', bin: '422589', logo: 'CIMB.png' },
+    { code: 'HSBC', name: 'HSBC', full: 'Ngân hàng TNHH MTV HSBC Việt Nam', bin: '458761', logo: 'HSBC.png' },
+    { code: 'DBS', name: 'DBSBank', full: 'DBS Bank Ltd - Chi nhánh TP.HCM', bin: '796500', logo: 'DBS.png' },
+    { code: 'NHBHN', name: 'Nonghyup', full: 'Ngân hàng Nonghyup - Chi nhánh Hà Nội', bin: '801011', logo: 'NHB HN.png' },
+    { code: 'HLBVN', name: 'HongLeong', full: 'Ngân hàng TNHH MTV Hong Leong Việt Nam', bin: '970442', logo: 'HLBVN.png' },
+    { code: 'IBKHN', name: 'IBK Bank - HN', full: 'Ngân hàng Công nghiệp Hàn Quốc - CN Hà Nội', bin: '970455', logo: 'IBK.png' },
+    { code: 'IBKHCM', name: 'IBK Bank - HCM', full: 'Ngân hàng Công nghiệp Hàn Quốc - CN TP.HCM', bin: '970456', logo: 'IBK.png' },
+    { code: 'WVN', name: 'Woori', full: 'Ngân hàng TNHH MTV Woori Việt Nam', bin: '970457', logo: 'WVN.png' },
+    { code: 'UOB', name: 'UnitedOverseas', full: 'Ngân hàng United Overseas - CN TP.HCM', bin: '970458', logo: 'UOB.png' },
+    { code: 'KBHN', name: 'KookminHN', full: 'Ngân hàng Kookmin - Chi nhánh Hà Nội', bin: '970462', logo: 'KBHN.png' },
+    { code: 'KBHCM', name: 'KookminHCM', full: 'Ngân hàng Kookmin - Chi nhánh TP.HCM', bin: '970463', logo: 'KBHCM.png' },
+    { code: 'COOPBANK', name: 'CoopBank', full: 'Ngân hàng Hợp tác xã Việt Nam', bin: '970446', logo: 'COOPBANK.png' },
+    { code: 'MOMO', name: 'Ví MoMo', full: 'Ví điện tử MoMo', bin: 'momo', logo: 'MOMO.png' }
+];
+function populateBankSelect() {
+    const sel = document.getElementById('bankSelect');
+    sel.innerHTML = BANKS.map(b => `<option value="${b.bin}" data-logo="${b.logo}">${b.name} — ${b.full}</option>`).join('');
+    sel.value = '970418'; // mặc định BIDV theo file gốc của bạn
+    updateBankLogo();
+}
+function updateBankLogo() {
+    const sel = document.getElementById('bankSelect');
+    const opt = sel.options[sel.selectedIndex];
+    const logo = opt ? opt.getAttribute('data-logo') : null;
+    if (logo) document.getElementById('bankLogo').src = 'banklogo/' + logo;
+}
+
+
+/* =========================================================
+   PHẦN 1 — TẠO MÃ VIETQR (payload chuẩn EMVCo)
+   Không gọi ảnh QR từ server ngoài -> không lo lỗi CORS
+   khi đọc pixel canvas để đẩy sang màn hình.
+   ========================================================= */
+function crc16ccitt(str) {
+    let crc = 0xFFFF;
+    for (let c = 0; c < str.length; c++) {
+        crc ^= str.charCodeAt(c) << 8;
+        for (let i = 0; i < 8; i++) {
+            crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) : (crc << 1);
+            crc &= 0xFFFF;
+        }
+    }
+    return crc.toString(16).toUpperCase().padStart(4, '0');
+}
+function tlv(id, value) {
+    const len = String(value.length).padStart(2, '0');
+    return id + len + value;
+}
+function buildVietQRPayload(bin, account, amount, content) {
+    let payload = '';
+    payload += tlv('00', '01');                       // Payload Format Indicator
+    payload += tlv('01', '12');                        // Point of Initiation: dynamic
+    const guid = tlv('00', 'A000000727');               // NAPAS GUID
+    const beneficiary = tlv('00', bin) + tlv('01', account);
+    const orgInfo = tlv('01', beneficiary);
+    const serviceCode = tlv('02', 'QRIBFTTA');          // transfer to account number
+    payload += tlv('38', guid + orgInfo + serviceCode);
+    payload += tlv('53', '704');                        // Currency VND
+    if (amount) payload += tlv('54', String(amount));
+    payload += tlv('58', 'VN');
+    if (content) payload += tlv('62', tlv('08', content));
+    payload += '6304';
+    payload += crc16ccitt(payload);
+    return payload;
+}
+function generateQRImage(text) {
+    return new Promise((resolve, reject) => {
+        try {
+            const qrDiv = document.createElement('div');
+            qrDiv.style.position = 'absolute';
+            qrDiv.style.left = '-9999px';
+            document.body.appendChild(qrDiv);
+            const qr = new QRCode(qrDiv, {
+                text: text, width: 512, height: 512,
+                colorDark: "#000000", colorLight: "#ffffff",
+                correctLevel: QRCode.CorrectLevel.L
+            });
+            setTimeout(() => {
+                try {
+                    const moduleCount = qr._oQRCode.moduleCount;
+                    const canvas = document.getElementById('canvas');
+                    const margin = Math.round(canvas.height * 0.06);
+                    const qrSize = canvas.height - margin * 2;
+                    const pxPerModule = (qrSize / moduleCount).toFixed(1);
+                    addLog(`QR: ${moduleCount}x${moduleCount} module, ~${pxPerModule}px/module trên màn hình hiện tại`);
+                    if (pxPerModule < 3) {
+                        addLog('⚠ Dưới 3px/module — camera điện thoại nhiều khả năng KHÔNG quét được. Hãy rút ngắn nội dung chuyển khoản hoặc dùng màn hình 4.2" lớn hơn.');
+                    }
+                } catch (e) { /* bỏ qua nếu không lấy được */ }
+                const img = qrDiv.querySelector('img');
+                const canvasEl = qrDiv.querySelector('canvas');
+                const src = (img && img.src) ? img.src : (canvasEl ? canvasEl.toDataURL('image/png') : null);
+                document.body.removeChild(qrDiv);
+                if (src) resolve(src); else reject(new Error('Không tạo được ảnh QR'));
+            }, 120);
+        } catch (e) { reject(e); }
+    });
+}
+
+/* =========================================================
+   PHẦN 2 — VẼ QR + SỐ TIỀN + NỘI DUNG LÊN CANVAS MÀN HÌNH
+   ========================================================= */
+function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
+    const words = text.split(' ');
+    let line = '';
+    let lines = [];
+    for (let n = 0; n < words.length; n++) {
+        const testLine = line + words[n] + ' ';
+        if (ctx.measureText(testLine).width > maxWidth && n > 0) {
+            lines.push(line.trim());
+            line = words[n] + ' ';
+        } else {
+            line = testLine;
+        }
+    }
+    lines.push(line.trim());
+    lines.forEach((l, i) => ctx.fillText(l, x, y + i * lineHeight));
+    return lines.length;
+}
+function drawQrToCanvas(qrImg, amountText, descText) {
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const margin = Math.round(canvas.height * 0.06);
+    const qrSize = canvas.height - margin * 2;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(qrImg, margin, margin, qrSize, qrSize);
+
+    const textX = Math.round(margin * 2 + qrSize);
+    const maxTextWidth = canvas.width - textX - margin;
+    ctx.fillStyle = 'black';
+    ctx.textBaseline = 'top';
+
+    const amountFontSize = Math.round(canvas.height * 0.16);
+    ctx.font = `bold ${amountFontSize}px Arial`;
+    ctx.fillText(amountText, textX, margin, maxTextWidth);
+
+    const descFontSize = Math.round(canvas.height * 0.13);
+    ctx.font = `bold ${descFontSize}px Arial`;
+    wrapText(ctx, descText, textX, Math.round(margin + amountFontSize + 8), maxTextWidth, descFontSize + 4);
+
+    // Ép TOÀN BỘ canvas (QR + chữ) về đen/trắng thuần. Chữ và QR khi vẽ
+    // ra đều có viền anti-alias màu xám; màn hình e-ink chỉ hiểu đen/trắng
+    // tuyệt đối nên các pixel xám đó cần được ép cứng, nếu không chữ sẽ
+    // bị đứt nét / trông mờ khi hiển thị.
+    const full = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const d = full.data;
+    for (let i = 0; i < d.length; i += 4) {
+        const gray = (d[i] + d[i + 1] + d[i + 2]) / 3;
+        const v = gray < 170 ? 0 : 255;
+        d[i] = d[i + 1] = d[i + 2] = v;
+        d[i + 3] = 255;
+    }
+    ctx.putImageData(full, 0, 0);
+}
+
+async function buildAndSend() {
+    const amount = document.getElementById('amount').value.trim();
+    const desc = document.getElementById('desc').value.trim();
+    const bin = document.getElementById('bankSelect').value;
+    const account = document.getElementById('bankAccount').value.trim();
+    const bankLabel = document.getElementById('bankSelect').selectedOptions[0].textContent;
+
+    if (!amount || Number(amount) <= 0) { alert('Vui lòng nhập số tiền hợp lệ.'); return; }
+    if (!desc) { alert('Vui lòng nhập nội dung chuyển khoản.'); return; }
+    if (!bin || !account) { alert('Vui lòng chọn ngân hàng và nhập số tài khoản.'); return; }
+
+    const payload = buildVietQRPayload(bin, account, amount, desc);
+    addLog(`Payload VietQR (${bankLabel}): ${payload}`);
+
+    let qrDataUrl;
+    try {
+        qrDataUrl = await generateQRImage(payload);
+    } catch (e) {
+        addLog('Lỗi tạo QR: ' + e.message);
+        return;
+    }
+
+    const qrImg = new Image();
+    qrImg.onload = async () => {
+        const formattedAmount = Number(amount).toLocaleString('vi-VN') + ' d';
+        drawQrToCanvas(qrImg, formattedAmount, desc);
+        addLog('Đã vẽ QR lên canvas, đang gửi sang màn hình...');
+        await upload_image();
+    };
+    qrImg.onerror = () => addLog('Không tải được ảnh QR vừa tạo.');
+    qrImg.src = qrDataUrl;
+}
+
+['amount', 'desc'].forEach(id => {
+    document.getElementById(id).addEventListener('keydown', e => {
+        if (e.key === 'Enter') buildAndSend();
+    });
+});
+
+/* =========================================================
+   PHẦN 3 — GIAO THỨC BLUETOOTH NRF52 / DA14585
+   (Lấy nguyên logic đã hoạt động từ bộ điều khiển gốc)
+   ========================================================= */
+let bleDevice, gattServer, epdService, rxtxService, epdCharacteristic, rxtxCharacteristic;
+let reconnectTrys = 0;
+const my_step = 480;
+const PROTOCOL_DA14585 = 'da14585';
+const PROTOCOL_NRF52 = 'nrf52';
+const NRF52_SERVICE_UUID = '62750001-d828-918d-fb46-b6c11c675aec';
+const NRF52_CHARACTERISTIC_UUID = '62750002-d828-918d-fb46-b6c11c675aec';
+const NRF52_CMD_WRITE_IMAGE = 0x30;
+const NRF52_CMD_REFRESH = 0x05;
+const NRF52_CMD_INIT = 0x01;
+const NRF52_IMAGE_CHUNK_SIZE = 128;
+const DA14585_RXTX_SERVICE_UUID = '00001f10-0000-1000-8000-00805f9b34fb';
+const DA14585_LEGACY_SERVICE_UUID = '13187b10-eba9-a3ba-044e-83d3217d9a38';
+const DA14585_DFU_SERVICE_UUID = '0000221f-0000-1000-8000-00805f9b34fb';
+const SUPPORTED_BLE_SERVICES = [NRF52_SERVICE_UUID, DA14585_RXTX_SERVICE_UUID, DA14585_LEGACY_SERVICE_UUID, DA14585_DFU_SERVICE_UUID];
+let deviceProtocol = null;
+let nrf52ModelId = 2, nrf52ModelDetected = false, nrf52ImageChunkSize = NRF52_IMAGE_CHUNK_SIZE;
+let manualDisconnect = false, autoReconnectTimer = null;
+
+function delay(ms) { return new Promise(r => setTimeout(r, ms)); }
+function addLog(txt) {
+    const t = new Date();
+    const time = ("0"+t.getHours()).slice(-2)+":"+("0"+t.getMinutes()).slice(-2)+":"+("0"+t.getSeconds()).slice(-2);
+    const dom = document.getElementById("log");
+    dom.value += time + " : " + txt + "\n";
+    dom.scrollTop = dom.scrollHeight;
+}
+function hexToBytes(hex) {
+    const bytes = [];
+    for (let c = 0; c < hex.length; c += 2) bytes.push(parseInt(hex.substr(c, 2), 16));
+    return new Uint8Array(bytes);
+}
+function bytesToHex(data) {
+    return new Uint8Array(data).reduce((memo, i) => memo + ("0" + i.toString(16)).slice(-2), "");
+}
+function intToHex(intIn, bytes = 4) { return intIn.toString(16).padStart(bytes * 2, '0'); }
+
+function canvas2bytes(canvas, type = 'bw') {
+    const ctx = canvas.getContext("2d");
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const arr = []; let buffer = [];
+    for (let y = 0; y < canvas.height; y++) {
+        for (let x = 0; x < canvas.width; x++) {
+            const index = (canvas.width * 4 * y) + x * 4;
+            if (type !== 'bwr') buffer.push(imageData.data[index] > 0 && imageData.data[index+1] > 0 && imageData.data[index+2] > 0 ? 1 : 0);
+            else buffer.push(imageData.data[index] > 0 && imageData.data[index+1] === 0 && imageData.data[index+2] === 0 ? 1 : 0);
+            if (buffer.length === 8) { arr.push(parseInt(buffer.join(''), 2)); buffer = []; }
+        }
+    }
+    return arr;
+}
+function canvas2bytes_bw(canvas, type = 'bw') {
+    const ctx = canvas.getContext("2d");
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const arr = []; let buffer = [];
+    for (let x = canvas.width - 1; x >= 0; x--) {
+        for (let y = 0; y < canvas.height; y++) {
+            const index = (canvas.width * 4 * y) + x * 4;
+            if (type !== 'bwr') buffer.push(imageData.data[index] > 0 && imageData.data[index+1] > 0 && imageData.data[index+2] > 0 ? 1 : 0);
+            else buffer.push(imageData.data[index] > 0 && imageData.data[index+1] === 0 && imageData.data[index+2] === 0 ? 1 : 0);
+            if (buffer.length === 8) { arr.push(parseInt(buffer.join(''), 2)); buffer = []; }
+        }
+    }
+    return arr;
+}
+
+function resetVariables() {
+    if (autoReconnectTimer) { clearTimeout(autoReconnectTimer); autoReconnectTimer = null; }
+    gattServer = null; epdService = null; epdCharacteristic = null;
+    rxtxCharacteristic = null; rxtxService = null; deviceProtocol = null;
+    nrf52ModelDetected = false; nrf52ImageChunkSize = NRF52_IMAGE_CHUNK_SIZE;
+    setStatus('Device: not connected', false);
+}
+function setStatus(text, connected) {
+    const el = document.getElementById('status-line');
+    el.textContent = text;
+    el.className = connected ? 'connected' : '';
+}
+async function handleError(error) {
+    console.log(error);
+    resetVariables();
+    if (bleDevice == null) return;
+    if (reconnectTrys <= 5) { reconnectTrys++; await connect(); }
+    else { addLog("Không thể kết nối, dừng thử lại."); reconnectTrys = 0; }
+}
+async function sendCommand(cmd) {
+    if (epdCharacteristic) await epdCharacteristic.writeValueWithResponse(cmd);
+    else addLog('Chưa có kết nối Bluetooth tới màn hình.');
+}
+async function sendNrf52ImagePlane(data, blackPlane) {
+    const chunkSize = nrf52ImageChunkSize;
+    const total = Math.ceil(data.length / chunkSize);
+    for (let offset = 0, part = 0; offset < data.length; offset += chunkSize, part++) {
+        const chunk = data.slice(offset, offset + chunkSize);
+        const begin = offset === 0 ? 0x00 : 0xf0;
+        const plane = blackPlane ? 0x0f : 0x00;
+        await sendCommand(new Uint8Array([NRF52_CMD_WRITE_IMAGE, begin | plane, ...chunk]));
+        addLog(`nRF52 ${blackPlane ? 'black' : 'red'} block ${part + 1}/${total}`);
+        await delay(8);
+    }
+}
+async function uploadNrf52Image(canvas) {
+    const screenValue = document.getElementById('screen-size').value;
+    const is290 = screenValue === 'nrf52_2.9_296x128' && canvas.width === 296 && canvas.height === 128;
+    const is213 = screenValue === 'nrf52_2.13_250x128' && canvas.width === 250 && canvas.height === 128;
+    const is420Bwr = screenValue === 'nrf52_4.2_400x300' && canvas.width === 400 && canvas.height === 300;
+    const is420Bw1619 = screenValue === 'nrf52_4.2_400x300_bw1619' && canvas.width === 400 && canvas.height === 300;
+    const is420 = is420Bwr || is420Bw1619;
+    if (!is290 && !is213 && !is420) { addLog('Chọn đúng kích thước màn hình trước khi gửi.'); return false; }
+
+    await sendCommand(new Uint8Array([NRF52_CMD_INIT]));
+    await delay(100);
+    const converter = is420 ? canvas2bytes : canvas2bytes_bw;
+    const black = converter(canvas);
+    await sendNrf52ImagePlane(black, true);
+    if (is420Bwr || is290 || (!is420Bw1619 && nrf52ModelId === 2)) {
+        const red = converter(canvas, 'bwr').map(b => b ^ 0xff);
+        await sendNrf52ImagePlane(red, false);
+    }
+    await sendCommand(new Uint8Array([NRF52_CMD_REFRESH]));
+    addLog('Đã upload ảnh nRF52; màn hình sẽ refresh.');
+    return true;
+}
+async function sendBufferData(value, type) {
+    let code = type === 'bwr' ? '00' : 'ff';
+    let cod = '03';
+    if (value.length == 7000 || value.length == 18000) cod = '04';
+    const step = my_step;
+    for (let i = 0; i < value.length; i += step) {
+        await sendCommand(hexToBytes(cod + code + intToHex(i / 2, 2) + value.substring(i, i + step)));
+    }
+}
+async function upload_image() {
+    const canvas = document.getElementById('canvas');
+    const start = Date.now();
+    if (deviceProtocol === PROTOCOL_NRF52) {
+        if (await uploadNrf52Image(canvas)) addLog(`Hoàn tất, thời gian: ${(Date.now()-start)/1000}s`);
+        return;
+    }
+    if (deviceProtocol === PROTOCOL_DA14585) {
+        if (canvas.width == 296) {
+            await sendBufferData(bytesToHex(canvas2bytes_bw(canvas)), 'bw');
+            await sendBufferData(bytesToHex(canvas2bytes_bw(canvas, 'bwr')), 'bwr');
+        } else if (canvas.width == 250 || canvas.width == 212) {
+            await sendBufferData(bytesToHex(canvas2bytes_bw(canvas)), 'bw');
+        } else {
+            await sendBufferData(bytesToHex(canvas2bytes(canvas)), 'bw');
+            await sendBufferData(bytesToHex(canvas2bytes(canvas, 'bwr')), 'bwr');
+        }
+        await delay(300);
+        await sendCommand(hexToBytes("01"));
+        addLog(`Hoàn tất, thời gian: ${(Date.now()-start)/1000}s`);
+        return;
+    }
+    addLog('Kết nối màn hình trước đã.');
+}
+function updateCanvasSize() {
+    const sizeSelect = document.getElementById('screen-size');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext("2d");
+    const map = {
+        'nrf52_2.9_296x128': [296, 128],
+        'nrf52_2.13_250x128': [250, 128],
+        'nrf52_4.2_400x300': [400, 300],
+        'nrf52_4.2_400x300_bw1619': [400, 300]
+    };
+    const [w, h] = map[sizeSelect.value] || [250, 128];
+    canvas.width = w; canvas.height = h;
+    ctx.fillStyle = 'white'; ctx.fillRect(0, 0, w, h);
+    addLog(`Kích thước canvas: ${w}x${h}`);
+}
+function setDetectedProtocol(protocol) {
+    deviceProtocol = protocol;
+    setStatus(`Device: ${protocol === PROTOCOL_NRF52 ? 'nRF52' : 'DA14585'} (đã kết nối)`, true);
+    addLog(`Đã nhận diện giao thức: ${protocol}`);
+}
+function handleNrf52Notification(event) {
+    const value = event.target.value;
+    const data = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    const isConfig = data.length >= 8 && data.length <= 16 && [1,2,3,4,5].includes(data[7]);
+    if (isConfig) {
+        nrf52ModelId = data[7]; nrf52ModelDetected = true;
+        addLog(`nRF52 model: ${nrf52ModelId}`);
+    } else {
+        addLog(`nRF52 phản hồi: ${bytesToHex(data)}`);
+    }
+}
+async function connectRXTX() {
+    rxtxService = await gattServer.getPrimaryService(DA14585_RXTX_SERVICE_UUID);
+    rxtxCharacteristic = await rxtxService.getCharacteristic('00001f1f-0000-1000-8000-00805f9b34fb');
+    addLog('Đã kết nối RXTX service (DA14585)');
+}
+async function connectNrf52() {
+    epdService = await gattServer.getPrimaryService(NRF52_SERVICE_UUID);
+    epdCharacteristic = await epdService.getCharacteristic(NRF52_CHARACTERISTIC_UUID);
+    await epdCharacteristic.startNotifications();
+    epdCharacteristic.addEventListener('characteristicvaluechanged', handleNrf52Notification);
+    setDetectedProtocol(PROTOCOL_NRF52);
+    await sendCommand(new Uint8Array([NRF52_CMD_INIT]));
+    addLog('Đã kết nối nRF52; màn hình sẵn sàng.');
+}
+function disconnect() {
+    resetVariables();
+    addLog('Mất kết nối.');
+    document.getElementById("connectbutton").innerHTML = 'Quét & Kết nối Bluetooth';
+    if (manualDisconnect || bleDevice == null) { manualDisconnect = false; return; }
+    document.getElementById("connectbutton").innerHTML = 'Đang kết nối lại...';
+    autoReconnectTimer = setTimeout(async () => {
+        autoReconnectTimer = null;
+        try { await reConnect(); } catch (e) { await handleError(e); }
+    }, 1000);
+}
+async function reConnect() {
+    reconnectTrys = 0;
+    if (bleDevice != null && bleDevice.gatt.connected) { manualDisconnect = true; bleDevice.gatt.disconnect(); }
+    resetVariables();
+    await delay(300);
+    try { await connect(); } catch (e) { await handleError(e); }
+}
+async function connect() {
+    if (epdCharacteristic == null) {
+        document.getElementById("connectbutton").innerHTML = 'Đang kết nối...';
+        addLog("Đang kết nối: " + bleDevice.name);
+        gattServer = await bleDevice.gatt.connect();
+        try {
+            await connectNrf52();
+        } catch (nrfError) {
+            epdCharacteristic = null; epdService = null;
+            await connectRXTX();
+            setDetectedProtocol(PROTOCOL_DA14585);
+            try {
+                epdService = await gattServer.getPrimaryService(DA14585_LEGACY_SERVICE_UUID);
+                epdCharacteristic = await epdService.getCharacteristic('4b646063-6264-f3a7-8941-e65356ea82fe');
+                await epdCharacteristic.startNotifications();
+                epdCharacteristic.addEventListener('characteristicvaluechanged', () => {});
+            } catch (legacyErr) {
+                epdCharacteristic = rxtxCharacteristic;
+            }
+        }
+        document.getElementById("connectbutton").innerHTML = 'Ngắt kết nối';
+    } else {
+        manualDisconnect = true;
+        if (bleDevice && bleDevice.gatt.connected) bleDevice.gatt.disconnect();
+        resetVariables();
+        document.getElementById("connectbutton").innerHTML = 'Quét & Kết nối Bluetooth';
+    }
+}
+async function preConnect() {
+    if (gattServer != null && gattServer.connected) {
+        await connect(); // sẽ rơi vào nhánh disconnect ở trên
+        return;
+    }
+    reconnectTrys = 0;
+    try {
+        document.getElementById("connectbutton").innerHTML = 'Đang quét...';
+        bleDevice = await navigator.bluetooth.requestDevice({
+            filters: SUPPORTED_BLE_SERVICES.map(s => ({ services: [s] })),
+            optionalServices: SUPPORTED_BLE_SERVICES
+        });
+        bleDevice.addEventListener('gattserverdisconnected', disconnect);
+    } catch (e) {
+        document.getElementById("connectbutton").innerHTML = 'Quét & Kết nối Bluetooth';
+        addLog('Huỷ quét hoặc lỗi: ' + e.message);
+        return;
+    }
+    try { await connect(); } catch (e) { await handleError(e); }
+}
+
+// Khởi tạo canvas và danh sách ngân hàng ban đầu
+updateCanvasSize();
+populateBankSelect();
+addLog('Sẵn sàng. Kết nối màn hình rồi nhập số tiền / nội dung.');
+</script>
+</body>
+</html>
